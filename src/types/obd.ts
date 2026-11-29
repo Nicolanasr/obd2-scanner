@@ -1,6 +1,6 @@
 export type SupportStatus = 'supported' | 'unsupported' | 'simulated' | 'unknown';
 
-export type ConnectionMode = 'simulator' | 'bluetooth' | 'serial';
+export type ConnectionMode = 'simulator' | 'bluetooth' | 'serial' | 'bridge';
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 

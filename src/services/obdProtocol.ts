@@ -20,13 +20,25 @@ export function cleanElmResponse(raw: string): string {
     .trim();
 }
 
+function tokenizeHex(cleaned: string): string[] {
+  const tokens: string[] = [];
+  for (const part of cleaned.split(/\s+/)) {
+    if (/^[0-9A-F]+$/.test(part) && part.length >= 2 && part.length % 2 === 0) {
+      for (let i = 0; i < part.length; i += 2) {
+        tokens.push(part.slice(i, i + 2));
+      }
+    }
+  }
+  return tokens;
+}
+
 export function extractHexBytes(raw: string, expectedHeader?: string): number[] | null {
   const cleaned = cleanElmResponse(raw).toUpperCase();
   if (!cleaned || cleaned.includes('NO DATA') || cleaned.includes('ERROR') || cleaned.includes('UNABLE')) {
     return null;
   }
 
-  const tokens = cleaned.split(/\s+/).filter((t) => /^[0-9A-F]{2}$/.test(t));
+  const tokens = tokenizeHex(cleaned);
   if (tokens.length === 0) return null;
 
   if (expectedHeader) {
@@ -106,7 +118,7 @@ export function decodeDtcs(raw: string): string[] {
   const cleaned = cleanElmResponse(raw).toUpperCase();
   if (!cleaned || cleaned.includes('NO DATA')) return [];
 
-  const tokens = cleaned.split(/\s+/).filter((t) => /^[0-9A-F]{2}$/.test(t));
+  const tokens = tokenizeHex(cleaned);
   const codes: string[] = [];
 
   // Mode 03 responses start with 43 (or 47 for pending Mode 07)

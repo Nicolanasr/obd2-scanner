@@ -21,6 +21,7 @@ import { SoundView } from './components/SoundView';
 import { DEFAULT_CARS } from './data/cars';
 import {
   createEmptyTelemetry,
+  LocalBridgeObdDriver,
   ObdDriver,
   SimulatorObdDriver,
   WebBluetoothObdDriver,
@@ -119,6 +120,8 @@ export function App() {
       driverRef.current =
         mode === 'bluetooth'
           ? new WebBluetoothObdDriver()
+          : mode === 'bridge'
+          ? new LocalBridgeObdDriver()
           : mode === 'serial'
           ? new WebSerialObdDriver()
           : new SimulatorObdDriver();
@@ -166,7 +169,7 @@ export function App() {
         // Ignore transient poll errors
       }
       if (!cancelled) {
-        timer = window.setTimeout(poll, mode === 'simulator' ? 220 : 400);
+        timer = window.setTimeout(poll, mode === 'simulator' ? 220 : 50);
       }
     };
 
@@ -285,6 +288,8 @@ export function App() {
                   ? 'Connecting...'
                   : mode === 'bluetooth'
                   ? 'Connect BLE'
+                  : mode === 'bridge'
+                  ? 'Connect Bridge'
                   : mode === 'serial'
                   ? 'Connect Serial'
                   : 'Start Sim'}
@@ -355,6 +360,10 @@ export function App() {
             telemetry={telemetry}
             onToggle={handleToggleSound}
             onChangeConfig={handleChangeSoundConfig}
+            onUploadSample={async (file) => {
+              await soundRef.current.loadCustomSample(file);
+              setSoundConfig(soundRef.current.getConfig());
+            }}
           />
         )}
 
@@ -405,6 +414,7 @@ export function App() {
           <SettingsView
             mode={mode}
             settings={settings}
+            debugLogs={driverRef.current.getDebugLogs?.() ?? []}
             onChangeMode={handleChangeMode}
             onSaveSettings={async (next) => {
               setSettingsState(next);

@@ -3,11 +3,12 @@ import { AppSettings, ConnectionMode } from '../types/obd';
 interface Props {
   mode: ConnectionMode;
   settings: AppSettings;
+  debugLogs?: string[];
   onChangeMode: (mode: ConnectionMode) => void;
   onSaveSettings: (next: AppSettings) => void;
 }
 
-export function SettingsView({ mode, settings, onChangeMode, onSaveSettings }: Props) {
+export function SettingsView({ mode, settings, debugLogs = [], onChangeMode, onSaveSettings }: Props) {
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
@@ -17,7 +18,7 @@ export function SettingsView({ mode, settings, onChangeMode, onSaveSettings }: P
           <strong>Simulator</strong> to test all features offline.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          {(['simulator', 'bluetooth', 'serial'] as ConnectionMode[]).map((m) => (
+          {(['simulator', 'bluetooth', 'bridge', 'serial'] as ConnectionMode[]).map((m) => (
             <button
               key={m}
               onClick={() => onChangeMode(m)}
@@ -29,12 +30,21 @@ export function SettingsView({ mode, settings, onChangeMode, onSaveSettings }: P
             >
               {m === 'bluetooth'
                 ? 'Bluetooth BLE'
+                : m === 'bridge'
+                ? 'Linux RFCOMM Bridge'
                 : m === 'serial'
-                ? 'Serial / RFCOMM (Linux)'
+                ? 'Web Serial'
                 : 'Simulator (Demo Mode)'}
             </button>
           ))}
         </div>
+        {mode === 'bridge' && (
+          <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300">
+            Run in terminal (no sudo needed):{' '}
+            <code className="text-sky-300">python3 scripts/obd-rfcomm-bridge.py 66:1E:31:10:39:76</code> then click{' '}
+            <strong>Connect Bridge</strong> in the top bar.
+          </div>
+        )}
         {mode === 'serial' && (
           <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300">
             On Linux, bind your Classic SPP OBD2 adapter once in terminal:{' '}
@@ -93,6 +103,15 @@ export function SettingsView({ mode, settings, onChangeMode, onSaveSettings }: P
           />
         </div>
       </div>
+
+      {debugLogs.length > 0 && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+          <h3 className="text-sm font-semibold text-white">Raw ELM327 Adapter Log</h3>
+          <pre className="mt-2 max-h-48 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-xs text-slate-300">
+            {debugLogs.join('\n')}
+          </pre>
+        </div>
+      )}
     </div>
   );
 }

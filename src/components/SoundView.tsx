@@ -1,4 +1,4 @@
-import { Volume2, VolumeX } from 'lucide-react';
+import { Upload, Volume2, VolumeX } from 'lucide-react';
 import { SOUND_PRESETS, SoundConfig, SoundPresetId } from '../services/soundEngine';
 import { TelemetryData } from '../types/obd';
 
@@ -8,9 +8,10 @@ interface Props {
   telemetry: TelemetryData;
   onToggle: () => void;
   onChangeConfig: (partial: Partial<SoundConfig>) => void;
+  onUploadSample: (file: File) => void;
 }
 
-export function SoundView({ active, config, telemetry, onToggle, onChangeConfig }: Props) {
+export function SoundView({ active, config, telemetry, onToggle, onChangeConfig, onUploadSample }: Props) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
@@ -35,7 +36,7 @@ export function SoundView({ active, config, telemetry, onToggle, onChangeConfig 
 
       {/* Presets */}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-        {(Object.keys(SOUND_PRESETS) as SoundPresetId[]).map((id) => {
+        {(Object.keys(SOUND_PRESETS) as Array<Exclude<SoundPresetId, 'custom-sample'>>).map((id) => {
           const preset = SOUND_PRESETS[id];
           const selected = config.preset === id;
           return (
@@ -56,6 +57,32 @@ export function SoundView({ active, config, telemetry, onToggle, onChangeConfig 
             </button>
           );
         })}
+
+        <label
+          className={`flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition ${
+            config.preset === 'custom-sample'
+              ? 'border-orange-500 bg-orange-500/15 text-white'
+              : 'border-dashed border-slate-700 bg-slate-900/50 text-slate-300 hover:border-slate-500'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <Upload className="h-4 w-4 text-orange-400" />
+            Real Audio Sample (MP3/WAV)
+          </div>
+          <div className="mt-1 truncate text-xs text-slate-400">
+            {config.customSampleName ? `Loaded: ${config.customSampleName}` : 'Upload any real engine idle/rev loop'}
+          </div>
+          <input
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onUploadSample(file);
+              e.target.value = '';
+            }}
+          />
+        </label>
       </div>
 
       {/* Customizer Sliders */}

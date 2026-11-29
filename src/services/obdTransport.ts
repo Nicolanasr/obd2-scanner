@@ -15,7 +15,7 @@ import {
 } from './obdProtocol';
 
 export interface ObdDriver {
-  readonly mode: 'simulator' | 'bluetooth' | 'serial';
+  readonly mode: 'simulator' | 'bluetooth' | 'serial' | 'bridge';
   readonly deviceName: string;
   readonly protocolName: string;
   connect(): Promise<void>;
@@ -27,6 +27,7 @@ export interface ObdDriver {
   getControlCapabilities(): Record<ControlId, SupportStatus>;
   getControlState(): ControlState;
   executeControl(id: ControlId, value?: boolean | number): Promise<{ ok: boolean; message: string }>;
+  getDebugLogs?(): string[];
 }
 
 const PID_TO_SENSOR: Array<{ pid: string; responseHeader: string; key: keyof TelemetryData }> = [
@@ -276,7 +277,7 @@ const BLE_PROFILES = [
 ];
 
 abstract class Elm327BaseDriver implements ObdDriver {
-  abstract readonly mode: 'bluetooth' | 'serial';
+  abstract readonly mode: 'bluetooth' | 'serial' | 'bridge';
   deviceName = 'ELM327 OBD2 Adapter';
   protocolName = 'Auto-Detecting...';
 
@@ -284,8 +285,20 @@ abstract class Elm327BaseDriver implements ObdDriver {
   private pendingResolve: ((val: string) => void) | null = null;
   private supportedPids = new Set<string>();
   private commandQueue: Promise<unknown> = Promise.resolve();
+  private debugLogs: string[] = [];
+  private pollCount = 0;
+  private lastTelemetry: TelemetryData = createEmptyTelemetry();
   protected encoder = new TextEncoder();
   protected decoder = new TextDecoder();
+
+  getDebugLogs(): string[] {
+    return [...this.debugLogs];
+  }
+
+  private pushLog(cmd: string, raw: string): void {
+    const clean = raw.replace(/\r/g, ' ').replace(/\n/g, ' ').trim();
+    this.debugLogs = [`${cmd} -> ${clean}`, ...this.debugLogs].slice(0, 12);
+  }
 
   protected abstract openTransport(): Promise<void>;
   protected abstract closeTransport(): Promise<void>;
@@ -293,15 +306,20 @@ abstract class Elm327BaseDriver implements ObdDriver {
 
   async connect(): Promise<void> {
     await this.openTransport();
-    await this.sendCommand('ATZ', 1500);
+    await this.sendCommand('ATZ', 3000);
+    await new Promise((r) => setTimeout(r, 200));
+    this.responseBuffer = '';
+
     await this.sendCommand('ATE0');
     await this.sendCommand('ATL0');
     await this.sendCommand('ATS0');
+    await this.sendCommand('ATAT2'); // Aggressive adaptive timing for faster live polling
     await this.sendCommand('ATSP0');
+
+    await this.probeSupportedPids();
 
     const proto = await this.sendCommand('ATDP');
     this.protocolName = proto.replace(/>/g, '').trim() || 'OBD2 Auto';
-    await this.probeSupportedPids();
   }
 
   async disconnect(): Promise<void> {
@@ -337,7 +355,9 @@ abstract class Elm327BaseDriver implements ObdDriver {
       });
 
       await this.writeRaw(payload);
-      return responsePromise;
+      const res = await responsePromise;
+      if (cmd !== 'AT RV') this.pushLog(cmd, res);
+      return res;
     };
 
     const next = this.commandQueue.then(run, run);
@@ -351,7 +371,7 @@ abstract class Elm327BaseDriver implements ObdDriver {
 
     for (let i = 0; i < SUPPORTED_PIDS_QUERIES.length; i++) {
       const query = SUPPORTED_PIDS_QUERIES[i];
-      const raw = await this.sendCommand(query, 3000);
+      const raw = await this.sendCommand(query, i === 0 ? 8000 : 3000);
       const bytes = extractHexBytes(raw, `41${query.slice(2)}`);
       if (!bytes) break;
 
@@ -364,12 +384,17 @@ abstract class Elm327BaseDriver implements ObdDriver {
   }
 
   async pollTelemetry(): Promise<TelemetryData> {
-    const data = createEmptyTelemetry();
-    data.timestamp = Date.now();
+    const FAST_PIDS = new Set(['010C', '010D', '0111']);
+    const pollSlow = this.pollCount % 6 === 0;
+    this.pollCount++;
+
+    const data: TelemetryData = { ...this.lastTelemetry, timestamp: Date.now() };
 
     for (const item of PID_TO_SENSOR) {
       if (!this.supportedPids.has(item.pid)) continue;
-      const raw = await this.sendCommand(item.pid, 1200);
+      if (!pollSlow && !FAST_PIDS.has(item.pid)) continue;
+
+      const raw = await this.sendCommand(item.pid, 900);
       const bytes = extractHexBytes(raw, item.responseHeader);
       if (bytes) {
         const val = decodeMode01Pid(item.pid, bytes);
@@ -379,8 +404,13 @@ abstract class Elm327BaseDriver implements ObdDriver {
       }
     }
 
-    const rvRaw = await this.sendCommand('AT RV', 1000);
-    data.batteryVolts = parseBatteryVoltage(rvRaw);
+    if (pollSlow) {
+      const rvRaw = await this.sendCommand('AT RV', 800);
+      const volts = parseBatteryVoltage(rvRaw);
+      if (volts !== null) data.batteryVolts = volts;
+    }
+
+    this.lastTelemetry = data;
     return data;
   }
 
@@ -594,5 +624,48 @@ export class WebSerialObdDriver extends Elm327BaseDriver {
     this.reader = null;
     this.writer = null;
     this.port = null;
+  }
+}
+
+export class LocalBridgeObdDriver extends Elm327BaseDriver {
+  readonly mode = 'bridge' as const;
+  private ws: WebSocket | null = null;
+
+  protected async openTransport(): Promise<void> {
+    this.deviceName = 'Linux RFCOMM Bridge';
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket('ws://127.0.0.1:8765');
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        this.ws = ws;
+        resolve();
+      };
+      ws.onerror = () => {
+        reject(
+          new Error(
+            'Could not connect to ws://127.0.0.1:8765. Start the bridge first: python3 scripts/obd-rfcomm-bridge.py'
+          )
+        );
+      };
+      ws.onmessage = (ev) => {
+        if (ev.data instanceof ArrayBuffer) {
+          this.onIncomingText(this.decoder.decode(ev.data, { stream: true }));
+        } else if (typeof ev.data === 'string') {
+          this.onIncomingText(ev.data);
+        }
+      };
+    });
+  }
+
+  protected async writeRaw(payload: Uint8Array): Promise<void> {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error('RFCOMM bridge disconnected');
+    }
+    this.ws.send(payload);
+  }
+
+  protected async closeTransport(): Promise<void> {
+    this.ws?.close();
+    this.ws = null;
   }
 }

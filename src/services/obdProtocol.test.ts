@@ -10,9 +10,11 @@ import {
 import { SimulatorObdDriver } from './obdTransport';
 
 describe('obdProtocol', () => {
-  it('extracts hex bytes while stripping ELM327 prompts and noise', () => {
+  it('extracts hex bytes while stripping ELM327 prompts and noise (spaced and ATS0 no-space)', () => {
     const raw = 'SEARCHING...\r\n41 0C 1A F8 \r\n>';
     expect(extractHexBytes(raw, '410C')).toEqual([0x1a, 0xf8]);
+    expect(extractHexBytes('SEARCHING...\r\n4100BE3EB811\r\n>', '4100')).toEqual([0xbe, 0x3e, 0xb8, 0x11]);
+    expect(extractHexBytes('410C1AF8\r\n>', '410C')).toEqual([0x1a, 0xf8]);
     expect(extractHexBytes('NO DATA\r\n>', '410C')).toBeNull();
   });
 
